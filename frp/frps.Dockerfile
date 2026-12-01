@@ -1,6 +1,7 @@
 FROM scratch
 
-COPY cache/frps /bin/frps
+ARG TARGETARCH
+COPY cache/${TARGETARCH}/frps /bin/frps
 ENTRYPOINT ["/bin/frps"]
 
 LABEL org.opencontainers.image.title="frps" \

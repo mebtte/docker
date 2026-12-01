@@ -9,55 +9,94 @@ on:
 
 jobs:
   frp:
+    if: github.repository == 'mebtte/docker'
     runs-on: ubuntu-latest
+    concurrency: frp-release
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: docker/setup-qemu-action@v2
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@v2
       - uses: docker/login-action@v2
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: actions/setup-node@main
 
-      - name: "get current version and latest version"
+      - name: "check published frp images"
+        id: release
         run: |
-          docker pull mebtte/frps
-          CURRENT_VERSION=$(docker run --rm mebtte/frps -v)
-          echo CURRENT_VERSION=$CURRENT_VERSION >> $GITHUB_ENV
-          LATEST_DESC=$(gh release list --repo fatedier/frp -L 50 --exclude-drafts --exclude-pre-releases | grep -i latest)
-          LATEST_VERSION=$(node -e "console.log('$LATEST_DESC'.split(/\s/)[0].replace('v',''))")
-          echo LATEST_VERSION=$LATEST_VERSION >> $GITHUB_ENV
+          tag=$(gh release view --repo fatedier/frp --json tagName --jq .tagName)
+          version=${tag#v}
+          printf 'tag=%s\nversion=%s\n' "$tag" "$version" >> "$GITHUB_OUTPUT"
+
+          # Rebuild the current release if either image is missing a platform.
+          for component in frps frpc; do
+            image="mebtte/$component"
+            if ! docker buildx imagetools inspect --raw "$image" | jq -e '
+              [.manifests[]? | select(.platform.os == "linux") | .platform.architecture]
+              | contains(["amd64", "arm64"])
+            ' > /dev/null ||
+              ! current_version=$(docker run --pull=always --platform linux/amd64 --rm "$image" -v) ||
+              [[ "$current_version" != "$version" ]]; then
+              echo 'rebuild=true' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
 
-      - if: env.CURRENT_VERSION != env.LATEST_VERSION
+      - if: steps.release.outputs.rebuild == 'true'
         uses: actions/checkout@main
 
-      - if: env.CURRENT_VERSION != env.LATEST_VERSION
-        name: "download and decompress latest version of frp"
+      - if: steps.release.outputs.rebuild == 'true'
+        name: "download frp binaries for both platforms"
         working-directory: ./frp
         run: |
-          mkdir -p cache
-          gh release download v${{env.LATEST_VERSION}} -D cache -p '*linux_amd64*' --repo fatedier/frp --skip-existing
-          tar -zxvf cache/frp_${{env.LATEST_VERSION}}_linux_amd64.tar.gz -C cache
+          for arch in amd64 arm64; do
+            archive="frp_${FRP_VERSION}_linux_${arch}"
+            mkdir -p "cache/$arch"
+            gh release download "$FRP_TAG" --repo fatedier/frp --dir cache --pattern "$archive.tar.gz"
+            tar -xzf "cache/$archive.tar.gz" -C "cache/$arch" --strip-components=1 "$archive/frps" "$archive/frpc"
+          done
         env:
+          FRP_TAG: ${{ steps.release.outputs.tag }}
+          FRP_VERSION: ${{ steps.release.outputs.version }}
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
 
-      - if: env.CURRENT_VERSION != env.LATEST_VERSION
-        name: "frps build and push"
+      - if: steps.release.outputs.rebuild == 'true'
+        name: "test frp images on both platforms"
         working-directory: ./frp
         run: |
-          mv cache/frp_${{env.LATEST_VERSION}}_linux_amd64/frps cache
-          docker buildx build -t mebtte/frps -f frps.Dockerfile --push .
+          for component in frps frpc; do
+            for arch in amd64 arm64; do
+              image="frp-test:$component-$arch"
+              docker buildx build --platform "linux/$arch" --load -t "$image" -f "$component.Dockerfile" .
+              container=$(docker create --platform "linux/$arch" --rm "$image" -v)
+              # QEMU can run either architecture, so also verify the packaged binary.
+              docker cp "$container:/bin/$component" - | tar -xOf - | cmp "cache/$arch/$component" -
+              actual_version=$(docker start --attach "$container")
+              if [[ "$actual_version" != "$FRP_VERSION" ]]; then
+                printf 'Expected %s on linux/%s to report %s, got %s\n' \
+                  "$component" "$arch" "$FRP_VERSION" "$actual_version" >&2
+                exit 1
+              fi
+            done
+          done
+        env:
+          FRP_VERSION: ${{ steps.release.outputs.version }}
 
-      - if: env.CURRENT_VERSION != env.LATEST_VERSION
-        name: "frpc build and push"
+      - if: steps.release.outputs.rebuild == 'true'
+        name: "build and push multi-platform images"
         working-directory: ./frp
         run: |
-          mv cache/frp_${{env.LATEST_VERSION}}_linux_amd64/frpc cache
-          docker buildx build -t mebtte/frpc -f frpc.Dockerfile --push .
+          for component in frps frpc; do
+            docker buildx build --platform linux/amd64,linux/arm64 -t "mebtte/$component" -f "$component.Dockerfile" --push .
+          done
 
-      - if: env.CURRENT_VERSION != env.LATEST_VERSION
+      - if: steps.release.outputs.rebuild == 'true'
         name: "update docker readme of frps"
         uses: peter-evans/dockerhub-description@v3
         with:
@@ -67,7 +106,7 @@ jobs:
           short-description: "A docker image for frps."
           readme-filepath: "./frp/readme.md"
 
-      - if: env.CURRENT_VERSION != env.LATEST_VERSION
+      - if: steps.release.outputs.rebuild == 'true'
         name: "update docker readme of frpc"
         uses: peter-evans/dockerhub-description@v3
         with:
