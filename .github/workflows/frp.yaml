@@ -6,11 +6,14 @@ on:
   #     - master
   schedule:
     - cron: "0 0 * * 1"
+  workflow_dispatch:
 
 jobs:
   frp:
     if: github.repository == 'mebtte/docker'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     concurrency: frp-release
     defaults:
       run:
@@ -22,7 +25,7 @@ jobs:
       - uses: docker/setup-buildx-action@v2
       - uses: docker/login-action@v2
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: mebtte
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: "check published frp images"
@@ -31,6 +34,12 @@ jobs:
           tag=$(gh release view --repo fatedier/frp --json tagName --jq .tagName)
           version=${tag#v}
           printf 'tag=%s\nversion=%s\n' "$tag" "$version" >> "$GITHUB_OUTPUT"
+
+          # A manual run republishes the latest upstream release.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'rebuild=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           # Rebuild the current release if either image is missing a platform.
           for component in frps frpc; do
@@ -46,7 +55,7 @@ jobs:
             fi
           done
         env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
 
       - if: steps.release.outputs.rebuild == 'true'
         uses: actions/checkout@main
@@ -64,7 +73,7 @@ jobs:
         env:
           FRP_TAG: ${{ steps.release.outputs.tag }}
           FRP_VERSION: ${{ steps.release.outputs.version }}
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
 
       - if: steps.release.outputs.rebuild == 'true'
         name: "test frp images on both platforms"
@@ -100,7 +109,7 @@ jobs:
         name: "update docker readme of frps"
         uses: peter-evans/dockerhub-description@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: mebtte
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: mebtte/frps
           short-description: "A docker image for frps."
@@ -110,7 +119,7 @@ jobs:
         name: "update docker readme of frpc"
         uses: peter-evans/dockerhub-description@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: mebtte
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: mebtte/frpc
           short-description: "A docker image for frpc."
