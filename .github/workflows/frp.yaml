@@ -6,6 +6,7 @@ on:
   #     - master
   schedule:
     - cron: "0 0 * * 1"
+  workflow_dispatch:
 
 jobs:
   frp:
@@ -33,6 +34,12 @@ jobs:
           tag=$(gh release view --repo fatedier/frp --json tagName --jq .tagName)
           version=${tag#v}
           printf 'tag=%s\nversion=%s\n' "$tag" "$version" >> "$GITHUB_OUTPUT"
+
+          # A manual run republishes the latest upstream release.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'rebuild=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           # Rebuild the current release if either image is missing a platform.
           for component in frps frpc; do
