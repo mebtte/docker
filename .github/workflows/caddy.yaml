@@ -71,6 +71,7 @@ jobs:
 
       - if: steps.release.outputs.rebuild == 'true'
         name: "build and push multi-platform image"
+        id: publish
         env:
           CADDY_VERSION: ${{ steps.release.outputs.caddy_version }}
           BUILD_REVISION: ${{ steps.release.outputs.build_revision }}
@@ -80,3 +81,13 @@ jobs:
             --annotation "index:org.opencontainers.image.version=$CADDY_VERSION" \
             --annotation "index:io.github.mebtte.caddy.build.revision=$BUILD_REVISION" \
             --tag "$IMAGE" --push caddy
+
+      - if: steps.publish.outcome == 'success'
+        name: "sync Docker Hub description"
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: mebtte
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: mebtte/caddy
+          short-description: "Caddy with a configurable Basic Auth cooldown."
+          readme-filepath: "./caddy/readme.md"
