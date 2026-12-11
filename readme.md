@@ -7,6 +7,7 @@ A set of docker images for self-hosting.
 All of images check update termly and rebuild if update exists.
 
 - [frp](./frp/readme.md): reverse tunneling service
+- [caddy](./caddy/readme.md): web server and reverse proxy with a Basic Auth cooldown
 
 ## Images built from other repository
 
