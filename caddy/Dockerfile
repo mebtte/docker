@@ -20,7 +20,9 @@ COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 # Verify the embedded Caddy and exercise Basic Auth on each target architecture.
 RUN test "$(caddy version | cut -d ' ' -f 1)" = "${CADDY_VERSION}" \
     && caddy list-modules --skip-standard | grep -Fxq 'http.handlers.basic_auth_cooldown'
-RUN --mount=type=bind,source=test-basic-auth-cooldown.sh,target=/test-basic-auth-cooldown.sh \
+# Give each platform's HTTP tests their own loopback ports.
+RUN --network=none \
+    --mount=type=bind,source=test-basic-auth-cooldown.sh,target=/test-basic-auth-cooldown.sh \
     --mount=type=tmpfs,target=/tmp \
     XDG_CONFIG_HOME=/tmp/config XDG_DATA_HOME=/tmp/data sh /test-basic-auth-cooldown.sh
 
