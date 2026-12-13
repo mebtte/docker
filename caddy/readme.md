@@ -10,19 +10,19 @@ Save your configuration as `conf/Caddyfile`. For Docker options, see the [offici
 
 ### Caddyfile
 
-Set `basic_auth_cooldown` to a positive duration in the same site or `route` block as `basic_auth`. The declarations can appear in either order with other directives between them. The cooldown applies at the original position of `basic_auth` and is ignored in a block without Basic Auth.
+Place `basic_auth_cooldown 3s` anywhere in the same block as `basic_auth` or any enclosing block.
 
 ```caddyfile
 example.com {
-    basic_auth_cooldown 3s
-    basic_auth {
-        admin PASSWORD_HASH
-    }
-    # ...
+	basic_auth_cooldown 3s
+	basic_auth {
+		admin PASSWORD_HASH
+	}
+	reverse_proxy localhost:8080
 }
 ```
 
-Invalid credentials start a cooldown for the client IP. During the cooldown, requests with Basic Auth credentials receive `429` with `Retry-After`. Use `--adapter caddyfile-cooldown` to reload, adapt, or validate this Caddyfile manually.
+Invalid credentials trigger a `401` and start a cooldown for that client IP and `basic_auth` block. During the cooldown, Caddy returns `429` with `Retry-After` for any submitted Basic Auth credentials, even valid ones. Requests without credentials still receive `401`.
 
 ### Docker
 
