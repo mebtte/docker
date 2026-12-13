@@ -37,7 +37,7 @@ func (cooldownAdapter) Adapt(body []byte, options map[string]any) ([]byte, []cad
 
 	changed := false
 	for name, value := range object(httpApp["servers"]) {
-		updated, err := rewriteRouteContainer(object(value))
+		updated, err := rewriteRouteContainer(object(value), nil)
 		if err != nil {
 			return nil, warnings, fmt.Errorf("server %s: %w", name, err)
 		}
@@ -51,24 +51,25 @@ func (cooldownAdapter) Adapt(body []byte, options map[string]any) ([]byte, []cad
 	return updated, warnings, err
 }
 
-func rewriteRouteContainer(container configObject) (bool, error) {
+func rewriteRouteContainer(container configObject, inherited []configObject) (bool, error) {
 	routes, _ := container["routes"].([]any)
-	result, changed, err := rewriteRoutes(routes)
+	result, changed, err := rewriteRoutes(routes, inherited)
 	if err != nil {
 		return false, err
 	}
 	if changed {
 		container["routes"] = result
 	}
+	// Error handlers and named routes are separate entry points.
 	if errorRoutes := object(container["errors"]); errorRoutes != nil {
-		updated, err := rewriteRouteContainer(errorRoutes)
+		updated, err := rewriteRouteContainer(errorRoutes, nil)
 		if err != nil {
 			return false, fmt.Errorf("error routes: %w", err)
 		}
 		changed = changed || updated
 	}
 	for name, route := range object(container["named_routes"]) {
-		_, updated, err := rewriteRoutes([]any{route})
+		_, updated, err := rewriteRoutes([]any{route}, nil)
 		if err != nil {
 			return false, fmt.Errorf("named route %q: %w", name, err)
 		}
@@ -77,34 +78,47 @@ func rewriteRouteContainer(container configObject) (bool, error) {
 	return changed, nil
 }
 
-func rewriteRoutes(routes []any) ([]any, bool, error) {
+func rewriteRoutes(routes []any, inherited []configObject) ([]any, bool, error) {
 	var cooldowns, authentications []handlerPosition
-	changed := false
-	for routeIndex, route := range routes {
-		for handlerIndex, value := range routeHandlers(object(route)) {
+	var defaults, subroutes []configObject
+	// Collect the whole block first: a declaration can follow its subroutes.
+	for routeIndex, raw := range routes {
+		route := object(raw)
+		for handlerIndex, value := range routeHandlers(route) {
 			handler := object(value)
 			position := handlerPosition{route: routeIndex, index: handlerIndex}
 			switch {
 			case handler["handler"] == "subroute":
-				updated, err := rewriteRouteContainer(handler)
-				if err != nil {
-					return nil, false, fmt.Errorf("subroute: %w", err)
-				}
-				changed = changed || updated
+				subroutes = append(subroutes, handler)
 			case isCooldownDeclaration(value):
 				cooldowns = append(cooldowns, position)
+				// Inherit only routes with "handle" alone, never a matcher or group.
+				if len(route) == 1 {
+					defaults = append(defaults, handler)
+				}
 			case basicAuthProvider(handler) != nil:
 				authentications = append(authentications, position)
 			}
 		}
 	}
-	if len(cooldowns) == 0 {
-		return routes, changed, nil
-	}
-	if err := pairBasicAuth(routes, cooldowns, authentications); err != nil {
+	if err := pairBasicAuth(routes, cooldowns, authentications, inherited); err != nil {
 		return nil, false, err
 	}
-	return slices.DeleteFunc(routes, removeCooldownDeclarations), true, nil
+	changed := len(inherited) > 0 && len(authentications) > 0
+	if len(defaults) == 0 {
+		defaults = inherited
+	}
+	for _, child := range subroutes {
+		updated, err := rewriteRouteContainer(child, defaults)
+		if err != nil {
+			return nil, false, fmt.Errorf("subroute: %w", err)
+		}
+		changed = changed || updated
+	}
+	if len(cooldowns) > 0 {
+		return slices.DeleteFunc(routes, removeCooldownDeclarations), true, nil
+	}
+	return routes, changed, nil
 }
 
 func isCooldownDeclaration(value any) bool {

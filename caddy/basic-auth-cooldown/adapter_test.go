@@ -141,6 +141,23 @@ func TestCooldownAdapterDoesNotPairAcrossSiblingRoutes(t *testing.T) {
 	}
 }
 
+func TestScopedCooldownStaysInItsBlock(t *testing.T) {
+	config := adaptTestSite(t, "basic_auth_cooldown /private/* 3s\n"+
+		"handle /other/* {\n "+testBasicAuthBlock+"respond 200\n}\n")
+	if findHandlerRoute(config, cooldownDirective) != nil || findHandlerRoute(config, "authentication") == nil {
+		t.Fatalf("a scoped declaration leaked to an unrelated subroute: %v", config)
+	}
+}
+
+func TestLocalCooldownOverridesInheritedDefault(t *testing.T) {
+	config := adaptTestSite(t, "basic_auth_cooldown 3s\n"+
+		"route {\n "+testBasicAuthBlock+"respond 200\n basic_auth_cooldown 5s\n}\n")
+	handler := findRouteHandler(findHandlerRoute(config, cooldownDirective), cooldownDirective)
+	if handler["duration"] != json.Number("5000000000") {
+		t.Fatalf("expected the local 5s cooldown, got %v", handler)
+	}
+}
+
 func TestCooldownAdapterRejectsUnclearPairing(t *testing.T) {
 	tests := []struct {
 		name string
@@ -152,6 +169,8 @@ func TestCooldownAdapterRejectsUnclearPairing(t *testing.T) {
 			"route {\n basic_auth_cooldown 3s\n " + testBasicAuthBlock + "vars example between\n " + testBasicAuthBlock + "}\n",
 			"cannot pair with multiple basic_auth directives"},
 		{"multiple cooldown handlers", "basic_auth_cooldown 3s\n basic_auth_cooldown 5s\n " + testBasicAuthBlock,
+			"multiple basic_auth_cooldown directives target the same basic_auth"},
+		{"multiple inherited defaults", "basic_auth_cooldown 3s\n basic_auth_cooldown 5s\n handle /private/* {\n " + testBasicAuthBlock + "}\n",
 			"multiple basic_auth_cooldown directives target the same basic_auth"},
 		{"different marker scope", "basic_auth_cooldown /other* 3s\n" +
 			strings.Replace(testBasicAuthBlock, "basic_auth ", "basic_auth /private* ", 1),
@@ -181,7 +200,7 @@ func TestPairingPreservesDestinationRouteControls(t *testing.T) {
 		"handle": []any{configObject{"handler": cooldownDirective, "duration": json.Number("3000000000")}},
 	}
 	rest := configObject{"handle": []any{configObject{"handler": "authentication"}}}
-	routes, changed, err := rewriteRoutes([]any{markerRoute, authRoute, rest})
+	routes, changed, err := rewriteRoutes([]any{markerRoute, authRoute, rest}, nil)
 	if err != nil || !changed || len(routes) != 2 || !reflect.DeepEqual(routes[1], rest) {
 		t.Fatalf("rewrite = %v, %v, %v", routes, changed, err)
 	}

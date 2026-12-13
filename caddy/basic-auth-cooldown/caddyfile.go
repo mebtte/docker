@@ -24,7 +24,7 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 		if h.NextArg() || h.NextBlock(0) {
 			return nil, h.ArgErr()
 		}
-		// The image's adapter associates this declaration with Basic Auth in the same block.
+		// The adapter resolves local declarations and defaults for nested routes.
 		return &Handler{Duration: caddy.Duration(duration)}, nil
 	}
 
