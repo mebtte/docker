@@ -12,24 +12,32 @@ type handlerPosition struct {
 	index int
 }
 
-func pairBasicAuth(routes []any, cooldowns, authentications []handlerPosition) error {
-	// A block without Basic Auth can declare an unused cooldown.
-	if len(authentications) == 0 {
+func pairBasicAuth(routes []any, cooldowns, authentications []handlerPosition, inherited []configObject) error {
+	if len(authentications) == 0 || (len(cooldowns) == 0 && len(inherited) == 0) {
 		return nil
 	}
-	paired := make(map[handlerPosition]bool, len(cooldowns))
+	paired := make(map[handlerPosition][]configObject, len(cooldowns))
 	for _, cooldown := range cooldowns {
 		auth, err := findBasicAuth(routes, cooldown, authentications)
 		if err != nil {
 			return err
 		}
-		if paired[auth] {
+		marker := object(routeHandlers(object(routes[cooldown.route]))[cooldown.index])
+		paired[auth] = append(paired[auth], marker)
+	}
+	for _, auth := range authentications {
+		// Prefer a local declaration. Check conflicting defaults only when used.
+		markers := paired[auth]
+		if len(markers) == 0 {
+			markers = inherited
+		}
+		if len(markers) == 0 {
+			continue
+		}
+		if len(markers) > 1 {
 			return fmt.Errorf("multiple %s directives target the same basic_auth", cooldownDirective)
 		}
-		paired[auth] = true
-
-		marker := object(routeHandlers(object(routes[cooldown.route]))[cooldown.index])
-		if err := wrapBasicAuth(marker, routeHandlers(object(routes[auth.route])), auth.index); err != nil {
+		if err := wrapBasicAuth(markers[0], routeHandlers(object(routes[auth.route])), auth.index); err != nil {
 			return err
 		}
 	}

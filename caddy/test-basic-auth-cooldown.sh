@@ -6,8 +6,11 @@ base_url=http://127.0.0.1:20180
 custom_url=http://127.0.0.1:20181
 stock_url=http://127.0.0.1:20182
 public_url=http://127.0.0.1:20183
+inherited_url=http://127.0.0.1:20184
 password=cooldown-smoke-password
 password_hash=$(caddy hash-password --algorithm bcrypt --bcrypt-cost 4 --plaintext "$password")
+other_password=cooldown-other-password
+other_password_hash=$(caddy hash-password --algorithm bcrypt --bcrypt-cost 4 --plaintext "$other_password")
 
 cat > "$scratch/Caddyfile" <<EOF
 {
@@ -20,6 +23,10 @@ cat > "$scratch/Caddyfile" <<EOF
         smoke $password_hash
     }
     respond "{http.auth.user.id}" 200
+}
+
+(common) {
+    basic_auth_cooldown 3s
 }
 
 $base_url {
@@ -57,6 +64,25 @@ $public_url {
     bind 127.0.0.1
     basic_auth_cooldown 3s
     respond "public" 200
+}
+
+$inherited_url {
+    bind 127.0.0.1
+    import common
+
+    handle_path /alpha/* {
+        basic_auth {
+            alpha $password_hash
+        }
+        respond "{http.auth.user.id} {path}" 200
+    }
+
+    handle_path /beta/* {
+        basic_auth {
+            beta $other_password_hash
+        }
+        respond "{http.auth.user.id} {path}" 200
+    }
 }
 EOF
 
@@ -142,5 +168,17 @@ expect_status 200 "$stock_url/protected" --user "smoke:$password"
 expect_status 200 "$public_url/"
 expect_status 200 "$public_url/" --user smoke:wrong
 [ "$(cat "$scratch/body")" = public ] || fail 'Expected public response without Basic Auth'
+
+# Both paths inherit the site's duration, with separate cooldowns for their accounts.
+expect_status 200 "$inherited_url/alpha/item" --user "alpha:$password"
+[ "$(cat "$scratch/body")" = 'alpha /item' ] || fail 'Expected alpha account and stripped path'
+expect_challenge "$inherited_url/alpha/other" --user alpha:wrong
+expect_status 429 "$inherited_url/alpha/item" --user "alpha:$password"
+expect_retry_after '[1-3]'
+expect_status 200 "$inherited_url/beta/item" --user "beta:$other_password"
+[ "$(cat "$scratch/body")" = 'beta /item' ] || fail 'Expected beta account and stripped path'
+expect_challenge "$inherited_url/beta/item" --user beta:wrong
+expect_status 429 "$inherited_url/beta/item" --user "beta:$other_password"
+expect_retry_after '[1-3]'
 
 printf '%s\n' 'PASS Basic Auth cooldown behavior'
